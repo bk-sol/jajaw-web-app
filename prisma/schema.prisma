@@ -1,0 +1,416 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         String   // References RoleDefinition.code (built-in or custom)
+  department   String?  // References DepartmentDefinition.code (built-in or custom)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  estimatesCreated CostEstimate[]    @relation("EstimateCreatedBy")
+  estimatesApproved CostEstimate[]   @relation("EstimateApprovedBy")
+  proformasIssued  ProformaInvoice[] @relation("ProformaIssuedBy")
+  jobOrdersCreated JobOrder[]        @relation("JobOrderCreatedBy")
+  jobOrdersCleared JobOrder[]        @relation("JobOrderClearedBy")
+  jobOrdersApproved JobOrder[]       @relation("JobOrderApprovedBy")
+  departmentLogs   DepartmentLog[]   @relation("LogOperator")
+  deliveriesDispatched DeliveryNote[] @relation("DeliveryDispatchedBy")
+}
+
+model RoleDefinition {
+  id                    String   @id @default(cuid())
+  code                  String   @unique
+  label                 String
+  description           String?
+  isSystem              Boolean  @default(false)
+  isActive              Boolean  @default(true)
+  canViewPricing        Boolean  @default(false)
+  canViewMargins        Boolean  @default(false)
+  canManageCommercial   Boolean  @default(false)
+  canScheduleProduction Boolean  @default(false)
+  canLogProduction      Boolean  @default(false)
+  canManageDeliveries   Boolean  @default(false)
+  canManageAdmin        Boolean  @default(false)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+}
+
+model DepartmentDefinition {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  label     String
+  sortOrder Int      @default(0)
+  isSystem  Boolean  @default(false)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model AppSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
+model RateItem {
+  id        String   @id @default(cuid())
+  group     String   // PAPER | PRESS | FINISHING | GENERAL | SHEET_SIZE
+  code      String   @unique
+  label     String
+  unitType  String   // PER_SHEET | PER_PLATE | PER_1000 | PER_PIECE | PER_PAD | FLAT_FEE | PERCENT | COUNT
+  rate      Decimal  @default(0)
+  metaJson  String   @default("{}") // e.g. widthMm/heightMm for sheet sizes, gsm/category for paper
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+
+  @@index([group])
+}
+
+model DropdownOption {
+  id           String   @id @default(cuid())
+  workCategory String   // SINGLE_PRINT | PAGE_WORKS | RECEIPTS | OTHER
+  fieldKey     String   // size | color | lamination | colorInner | colorCover | binding | receiptType (paper types moved to PaperType table)
+  label        String
+  sortOrder    Int      @default(0)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  @@unique([workCategory, fieldKey, label])
+  @@index([workCategory, fieldKey])
+}
+
+model PaperType {
+  id               String   @id @default(cuid())
+  name             String   @unique
+  gsm              Int      @default(80)
+  category         String   @default("PAPER") // PAPER | CARD | BOARD | STICKER | NCR
+  pricePerSheet    Decimal  @default(0)
+  sheetsPerReam    Int      @default(500)
+  defaultSheetSize String?
+  notes            String?
+  sortOrder        Int      @default(0)
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+model Client {
+  id              String   @id @default(cuid())
+  clientCode      String   @unique
+  companyName     String
+  contactPerson   String?
+  phone           String?
+  email           String?
+  billingAddress  String?
+  deliveryAddress String?
+  taxId           String?
+  paymentTerms    String?
+  notes           String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  estimates     CostEstimate[]
+  proformas     ProformaInvoice[]
+  jobOrders     JobOrder[]
+  deliveryNotes DeliveryNote[]
+}
+
+model CostEstimate {
+  id             String   @id @default(cuid())
+  estimateNumber String   @unique
+  version        Int      @default(1)
+  clientId       String
+  createdById    String
+  workCategory   String   // SINGLE_PRINT | PAGE_WORKS | RECEIPTS | OTHER (ONLY ONE per estimate)
+  pressType      String   @default("OFFSET") // OFFSET | DIGITAL
+  jobTitle       String
+  status         String   @default("DRAFT") // DRAFT | PENDING_APPROVAL | APPROVED | SENT_TO_CLIENT | REJECTED | EXPIRED
+  approvedById   String?
+  approvedAt     DateTime?
+  approvalNote   String?
+
+  // Core Printing Industry Technical Specs
+  paperType           String?
+  paperGsm            Int?
+  parentSheetSize     String?
+  boardOrStockType    String?
+  grainDirection      String?
+  trimWidthMm         Float?
+  trimHeightMm        Float?
+  openWidthMm         Float?
+  openHeightMm        Float?
+  bleedMm             Float?   @default(3)
+  sides               String?  @default("1-Sided") // 1-Sided | 2-Sided
+  colorSpecFront      String?
+  colorSpecBack       String?
+  pantoneColors       String?
+  plateCount          Int      @default(0)
+  quantityOrdered     Int      @default(0) // For RECEIPTS, consistently tracks No. of Pads
+  upsPerSheet         Int?     @default(1)
+  netSheets           Int      @default(0)
+  wastagePercent      Float    @default(0)
+  setupSheets         Int      @default(0)
+  wastageSheets       Int      @default(0)
+  totalPrintRunSheets Int      @default(0)
+  finishingOptions    String   @default("[]") // JSON array string
+  categorySpecs       String   @default("{}") // Zod-validated JSON per workCategory (incl. Cover/Inside, NCR, Overrides)
+
+  // Pricing & Margin (Management / Sales ONLY — NEVER exposed to Production/Operators/Dispatch)
+  currency          String   @default("Br.")
+  paperCost         Decimal  @default(0)
+  platePrepressCost Decimal  @default(0)
+  printingCost      Decimal  @default(0)
+  finishingCost     Decimal  @default(0)
+  dieToolingCost    Decimal  @default(0)
+  designCost        Decimal  @default(0)
+  otherCost         Decimal  @default(0)
+  totalCost         Decimal  @default(0)
+  markupPercent     Decimal  @default(0)
+  unitPrice         Decimal  @default(0)
+  subtotal          Decimal  @default(0)
+  taxPercent        Decimal  @default(15)
+  taxAmount         Decimal  @default(0)
+  grandTotal        Decimal  @default(0)
+
+  validUntil DateTime?
+  notes      String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  client            Client             @relation(fields: [clientId], references: [id])
+  createdBy         User               @relation("EstimateCreatedBy", fields: [createdById], references: [id])
+  approvedBy        User?              @relation("EstimateApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  proformaLineItems ProformaLineItem[]
+  jobOrderItems     JobOrderItem[]
+
+  @@index([clientId])
+  @@index([workCategory])
+  @@index([status])
+}
+
+model ProformaInvoice {
+  id                 String    @id @default(cuid())
+  proformaNumber     String    @unique
+  clientId           String
+  issuedById         String
+  issueDate          DateTime  @default(now())
+  dueDate            DateTime?
+  status             String    @default("DRAFT") // DRAFT | ISSUED | ACCEPTED | CANCELLED
+  currency           String    @default("Br.")
+  subtotal           Decimal   @default(0)
+  taxPercent         Decimal   @default(15)
+  taxAmount          Decimal   @default(0)
+  grandTotal         Decimal   @default(0)
+  termsAndConditions String?
+  notes              String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  client    Client             @relation(fields: [clientId], references: [id])
+  issuedBy  User               @relation("ProformaIssuedBy", fields: [issuedById], references: [id])
+  lineItems ProformaLineItem[]
+  jobOrders JobOrder[]
+
+  @@index([clientId])
+  @@index([status])
+}
+
+model ProformaLineItem {
+  id           String  @id @default(cuid())
+  proformaId   String
+  estimateId   String?
+  workCategory String  // SINGLE_PRINT | PAGE_WORKS | RECEIPTS | OTHER
+  description  String
+  quantity     Int     @default(1)
+  unitPrice    Decimal @default(0)
+  lineTotal    Decimal @default(0)
+
+  proforma      ProformaInvoice @relation(fields: [proformaId], references: [id], onDelete: Cascade)
+  estimate      CostEstimate?   @relation(fields: [estimateId], references: [id], onDelete: SetNull)
+  jobOrderItems JobOrderItem[]
+
+  @@index([proformaId])
+}
+
+model JobOrder {
+  id           String  @id @default(cuid())
+  jobNumber    String  @unique // Configurable 5-digit sequence e.g. 01181
+  clientId     String
+  proformaId   String? // Optional — not every client receives a Proforma
+  createdById  String
+  designerName String? // From jajaw-app-2
+  outsourcedTo String? // From jajaw-app-2
+  clearedById  String?
+  approvedById String?
+
+  // Sales -> Production Gate: Requires ADVANCE_PAYMENT, PURCHASE_ORDER, or BOTH
+  clearanceType          String    @default("PENDING") // PENDING | ADVANCE_PAYMENT | PURCHASE_ORDER | BOTH
+  poNumber               String?
+  poDate                 DateTime?
+  poDocumentRef          String?
+  advancePaymentVerified Boolean   @default(false)
+  advancePaymentDate     DateTime?
+
+  // Financial clearance details (HIDDEN from Production Manager, Operators & Dispatch)
+  paymentType       String? // CASH | BANK | CREDIT | OTHER
+  advanceReceiptNo  String?
+  advanceAmount     Decimal?
+  advancePaymentRef String?
+
+  jobTitle        String
+  priority        String    @default("NORMAL") // NORMAL | URGENT | RUSH
+  status          String    @default("DRAFT") // DRAFT | PENDING_PRODUCTION | SCHEDULED | IN_PROGRESS | READY_FOR_DISPATCH | PARTIALLY_DELIVERED | DELIVERED | ON_HOLD | CANCELLED
+  targetStartDate DateTime?
+  dueDate         DateTime?
+  completedAt     DateTime?
+  productionNotes String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  client         Client           @relation(fields: [clientId], references: [id])
+  proforma       ProformaInvoice? @relation(fields: [proformaId], references: [id], onDelete: SetNull)
+  createdBy      User             @relation("JobOrderCreatedBy", fields: [createdById], references: [id])
+  clearedBy      User?            @relation("JobOrderClearedBy", fields: [clearedById], references: [id], onDelete: SetNull)
+  approvedBy     User?            @relation("JobOrderApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  items          JobOrderItem[]
+  departmentLogs DepartmentLog[]
+  deliveryNotes  DeliveryNote[]
+
+  @@index([clientId])
+  @@index([status])
+  @@index([clearanceType])
+}
+
+// ZERO financial/pricing columns exist on JobOrderItem by design.
+model JobOrderItem {
+  id                 String  @id @default(cuid())
+  jobOrderId         String
+  estimateId         String?
+  proformaLineItemId String?
+  workCategory       String  // SINGLE_PRINT | PAGE_WORKS | RECEIPTS | OTHER
+  pressType          String  @default("OFFSET") // OFFSET | DIGITAL
+  itemTitle          String
+
+  // Snapshotted technical specifications
+  paperType            String?
+  paperGsm             Int?
+  parentSheetSize      String?
+  boardOrStockType     String?
+  grainDirection       String?
+  trimWidthMm          Float?
+  trimHeightMm         Float?
+  openWidthMm          Float?
+  openHeightMm         Float?
+  bleedMm              Float?
+  sides                String?
+  colorSpecFront       String?
+  colorSpecBack        String?
+  pantoneColors        String?
+  plateCount           Int     @default(0)
+  quantityOrdered      Int     @default(0)
+  upsPerSheet          Int?
+  netSheets            Int     @default(0)
+  allowedWastageSheets Int     @default(0)
+  totalPrintRunSheets  Int     @default(0)
+  finishingOptions     String  @default("[]")
+  categorySpecs        String  @default("{}")
+
+  // Shop-floor tracking
+  artworkFileUrl      String?
+  proofApproved       Boolean @default(false)
+  assignedMachine     String?
+  currentStage        String  @default("PREPRESS") // PREPRESS | PLATE_MAKING | PRESS | FINISHING | QC | READY | DELIVERED
+  actualGoodQuantity  Int     @default(0)
+  actualWastageSheets Int     @default(0)
+  quantityDelivered   Int     @default(0)
+
+  jobOrder          JobOrder           @relation(fields: [jobOrderId], references: [id], onDelete: Cascade)
+  estimate          CostEstimate?      @relation(fields: [estimateId], references: [id], onDelete: SetNull)
+  proformaLineItem  ProformaLineItem?  @relation(fields: [proformaLineItemId], references: [id], onDelete: SetNull)
+  departmentLogs    DepartmentLog[]
+  deliveryNoteItems DeliveryNoteItem[]
+
+  @@index([jobOrderId])
+  @@index([currentStage])
+}
+
+model DepartmentLog {
+  id             String    @id @default(cuid())
+  jobOrderId     String
+  jobOrderItemId String
+  operatorId     String
+  department     String    // PREPRESS | PLATE_MAKING | PRESS | FINISHING | QC
+  action         String    // STARTED | PAUSED | COMPLETED | REWORK_REQUIRED | ISSUE_REPORTED
+  machineUsed    String?
+  startedAt      DateTime?
+  endedAt        DateTime?
+  goodOutputQty  Int       @default(0)
+  wastageQty     Int       @default(0)
+  wastageReason  String?
+  notes          String?
+  createdAt      DateTime  @default(now())
+
+  jobOrder     JobOrder     @relation(fields: [jobOrderId], references: [id], onDelete: Cascade)
+  jobOrderItem JobOrderItem @relation(fields: [jobOrderItemId], references: [id], onDelete: Cascade)
+  operator     User         @relation("LogOperator", fields: [operatorId], references: [id])
+
+  @@index([jobOrderId])
+  @@index([jobOrderItemId])
+  @@index([department])
+}
+
+model DeliveryNote {
+  id              String    @id @default(cuid())
+  deliveryNumber  String    @unique
+  jobOrderId      String
+  clientId        String
+  dispatchedById  String
+  dispatchDate    DateTime  @default(now())
+  deliveryAddress String?
+  packagesCount   Int       @default(1)
+  packagingType   String?
+  driverName      String?
+  vehicleNumber   String?
+  recipientName   String?
+  recipientPhone  String?
+  status          String    @default("PREPARED") // PREPARED | IN_TRANSIT | DELIVERED | RETURNED_ISSUE
+  signedAt        DateTime?
+  notes           String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  jobOrder     JobOrder           @relation(fields: [jobOrderId], references: [id], onDelete: Cascade)
+  client       Client             @relation(fields: [clientId], references: [id])
+  dispatchedBy User               @relation("DeliveryDispatchedBy", fields: [dispatchedById], references: [id])
+  items        DeliveryNoteItem[]
+
+  @@index([jobOrderId])
+  @@index([clientId])
+  @@index([status])
+}
+
+model DeliveryNoteItem {
+  id                String @id @default(cuid())
+  deliveryNoteId    String
+  jobOrderItemId    String
+  quantityDelivered Int
+
+  deliveryNote DeliveryNote @relation(fields: [deliveryNoteId], references: [id], onDelete: Cascade)
+  jobOrderItem JobOrderItem @relation(fields: [jobOrderItemId], references: [id], onDelete: Cascade)
+
+  @@index([deliveryNoteId])
+  @@index([jobOrderItemId])
+}
